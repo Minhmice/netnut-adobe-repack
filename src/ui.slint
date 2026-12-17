@@ -116,6 +116,9 @@ export component RelayWindow inherits Window {
     in-out property <bool> can-repair;
     in-out property <bool> can-run;
     in-out property <string> confirmation;
+    in-out property <bool> needs-rar;
+    in-out property <string> rar-folder;
+    in-out property <string> rar-error;
     in-out property <bool> motion;
     in-out property <bool> complete;
     in-out property <float> phase;
@@ -154,6 +157,7 @@ export component RelayWindow inherits Window {
     callback folder(int);
     callback begin(bool);
     callback proceed();
+    callback choose-rar();
     callback cancel();
     function submit() { root.unlock(password.text); password.text = ""; }
 
@@ -178,7 +182,7 @@ export component RelayWindow inherits Window {
                 Label { text: "NETNUT"; font-size: 21px; font-weight: 700; }
                 Rectangle { width: 20px; }
                 Label { text: "Adobe Offline Manager"; color: #b4b8ba; horizontal-stretch: 1; }
-                Mono { text: "WINDOWS  /  X64     0.1.2"; }
+                Mono { text: "WINDOWS  /  X64     0.1.3"; }
             }
         }
         Rectangle {
@@ -384,9 +388,18 @@ export component RelayWindow inherits Window {
                             Label { text: root.confirmation; wrap: word-wrap; font-size: 16px; }
                         }
                     }
+                    if root.panel == 3 && root.needs-rar: HorizontalLayout {
+                        spacing: 14px; padding-top: 10px;
+                        Label {
+                            text: root.rar-error != "" ? root.rar-error : root.rar-folder == "" ? "Chọn thư mục WinRAR chứa Rar.exe trước khi tải." : "WinRAR · " + root.rar-folder;
+                            color: root.rar-error != "" ? #ffac85 : #f4f5f0;
+                            wrap: word-wrap; horizontal-stretch: 1;
+                        }
+                        RelayButton { text: "Thư mục WinRAR"; width: self.min-width; clicked => { root.choose-rar(); } }
+                    }
                     if root.panel == 3: HorizontalLayout {
                         alignment: end; padding-top: 16px;
-                        RelayButton { primary: true; text: "Xác nhận và chạy"; clicked => { root.proceed(); } }
+                        RelayButton { primary: true; text: "Xác nhận và chạy"; enabled: !root.needs-rar || (root.rar-folder != "" && root.rar-error == ""); clicked => { root.proceed(); } }
                     }
                     if root.panel == 2: ScrollView {
                         vertical-stretch: 1;

@@ -30,6 +30,9 @@ cargo build --locked --release --bin netnut-adobe-repack
 1. Chạy `netnut-adobe-repack.exe`, nhập mật khẩu ở trên và chọn **Mở khóa**.
 2. **Quét lại** để đọc trạng thái hiện tại. Nếu cài khác đường dẫn mặc định, dùng **Thư mục** trên dòng ứng dụng tương ứng.
 3. Chọn ứng dụng. **Tải và cài đặt** chỉ tải những bản còn thiếu; **Kiểm tra và áp rule** dành cho các bản đã cài. Kiểm tra từng đường dẫn rồi chọn **Xác nhận và chạy** hoặc **Hủy**. Nếu trình cài yêu cầu thao tác, hoàn tất rồi xác nhận kết quả trong NETNUT.
+
+   NETNUT tìm WinRAR trong Program Files rồi tra Registry của máy. Nếu không tìm thấy, chọn **Thư mục WinRAR** trong màn xác nhận và trỏ đến thư mục tin cậy chứa `Rar.exe`. Khi thử lại, NETNUT kiểm tra tệp đã tải đủ trước khi kết nối Drive và tải lại nếu nội dung sai.
+
 4. **Helper** hiển thị hai chiều kết nối. **Logs** ghi kết quả quét và lỗi tải. Nếu tải thất bại, kiểm tra kết nối và quyền truy cập Drive trước khi thử lại.
 5. Windows có thể yêu cầu quyền quản trị khi bổ sung rule. Quét lại sau khi cập nhật hoặc di chuyển ứng dụng.
 
@@ -48,7 +51,7 @@ Vòng sáng bên trái được vẽ trên lưới 192 × 192. Mỗi điểm ả
 
 ```powershell
 cargo fmt --check
-cargo test --locked --release --lib --test inventory
+cargo test --locked --release --lib --bin netnut-adobe-repack --test inventory
 ```
 
 </details>

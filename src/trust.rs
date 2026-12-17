@@ -12,21 +12,25 @@ use std::{
 };
 
 pub fn verified(package: &Package, path: &Path) -> io::Result<File> {
-    #[cfg(windows)]
-    crate::version::validate_local_path(path)?;
-    let invalid = || {
+    matching_file(package, path)?.ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidData,
             "Kích thước hoặc SHA-256 không khớp.",
         )
-    };
+    })
+}
+
+// Only content mismatches return None. I/O failures must never evict cached data.
+pub(crate) fn matching_file(package: &Package, path: &Path) -> io::Result<Option<File>> {
+    #[cfg(windows)]
+    crate::version::validate_local_path(path)?;
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(windows)]
     options.share_mode(1); // FILE_SHARE_READ: deny writes and rename while the handle is held.
     let mut file = options.open(path)?;
     if file.metadata()?.len() != package.size {
-        return Err(invalid());
+        return Ok(None);
     }
     let mut context = ring::digest::Context::new(&ring::digest::SHA256);
     let mut buffer = [0; 65536];
@@ -45,10 +49,10 @@ pub fn verified(package: &Package, path: &Path) -> io::Result<File> {
         .flat_map(|byte| [hex[(byte >> 4) as usize], hex[(byte & 15) as usize]])
         .eq(package.hash.bytes())
     {
-        return Err(invalid());
+        return Ok(None);
     }
     file.rewind()?;
-    Ok(file)
+    Ok(Some(file))
 }
 
 const MODULUS: &str = "4iToBCQ/AU3/RQ/vc5V9bRDPZ80Y3NARoGJeZdMuPx/pU0D+JCvDm62bLkl3e0oE+YAA5soiVo2T3PAGk/whpZ7ObrBNAsxgWiU4Im8VyHTrCen92oYNJOOQyXY7fXjCm+9H3xHnP/bOLdeQwEEXmkCCDRNPXb7fNDhUruMYkV1CL9dwC+jhVR47lrGqcbof0cRAL5WzHM/cNdANvTjaIIKskIgc23o0rRE4K56qISwhYIvMrIXZhsZf/dp9JSOGjF9X2ch8WLtkN8gVLYJQPR1xjr25OK66AMXAfpWAvLlnmEFp0248XhlOCCWeXMbpvyC6lvgDrwcj9s1fDKaatrqTaWMLqEoAWbuInGaexv5pU5zjhL5HEbLgXrZpyGxYAGBaelY6VbCPBomb/hyYVnLyzLeevmQ/Soc/cn3hcdZ4SvDWMMDLFGYmEvVMafKpJVdmD1vhSUtqLfVzGyu8RhWCOgM1Iq29Mm17M06K96BRbYPMMzcNnHdG6KVloRdB";

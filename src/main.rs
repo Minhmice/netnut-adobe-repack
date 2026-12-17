@@ -13,7 +13,7 @@ mod desktop {
         artwork::{self, Artwork, TINTS},
         desktop_windows as native, queue,
     };
-    use relay_inventory::{Product, trust};
+    use relay_inventory::{Product, setup, trust};
     use slint::{
         CloseRequestResponse, Color, ComponentHandle, Image, Model, ModelRc, SharedString, Timer,
         TimerMode, VecModel,
@@ -35,7 +35,7 @@ mod desktop {
 
     struct Dashboard {
         apps: Vec<Product>,
-        pending: Option<(Vec<(Product, bool)>, bool)>,
+        pending: Option<(Vec<(usize, bool)>, bool)>,
         picked: [bool; 4],
         info: Option<queue::Snapshot>,
         rows: Rc<VecModel<AppRow>>,
@@ -314,7 +314,7 @@ mod desktop {
             if !selected {
                 continue;
             }
-            chosen.push((app.clone(), status.installed == Some(false)));
+            chosen.push((i, status.installed == Some(false)));
             let action = if status.installed == Some(false) {
                 install = true;
                 "Tải và cài"
@@ -330,14 +330,89 @@ mod desktop {
             lines.push("Chỉ cài từ nguồn bạn tin cậy. Chọn đúng thư mục, bỏ qua phần mềm đi kèm và không mở Adobe trước khi kiểm tra xong.".into());
         }
         lines.push("NETNUT sẽ thêm rule chặn Inbound và Outbound còn thiếu, kể cả LAN và helper dùng chung.".into());
+        ui.set_needs_rar(install);
+        ui.set_rar_folder(
+            snapshot
+                .winrar
+                .as_deref()
+                .map_or_else(SharedString::default, |path| {
+                    path.to_string_lossy().as_ref().into()
+                }),
+        );
+        ui.set_rar_error(SharedString::default());
         ui.set_confirmation(lines.join("\n\n").into());
         state.pending = Some((chosen, repair_only));
         ui.set_panel(3);
         ui.invoke_focus_panel();
     }
 
+    fn final_check(
+        scan: Option<&queue::Snapshot>,
+        chosen: &[(usize, bool)],
+    ) -> Result<(), &'static str> {
+        let scan = scan.ok_or("Lần quét cuối không thành công. Hãy quét lại.")?;
+        if scan.problem.is_some() {
+            return Err("Chưa xác minh được firewall ở lần quét cuối. Xem Logs rồi quét lại.");
+        }
+        for &(i, _) in chosen {
+            let status = &scan.statuses[i];
+            if status.installed != Some(true) {
+                return Err("Không xác minh được ứng dụng đã chọn ở lần quét cuối.");
+            }
+            if status.gap {
+                return Err("Lần quét cuối phát hiện thiếu rule cho ứng dụng đã chọn.");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn completion_requires_a_verified_final_scan_of_the_selected_apps() {
+        use queue::{Snapshot, Status};
+        let row = |installed, gap| Status {
+            installed,
+            gap,
+            label: String::new(),
+        };
+        let mut scan = Snapshot {
+            statuses: vec![row(Some(true), true), row(Some(true), false)],
+            helpers: vec![],
+            count: 2,
+            elapsed: Duration::ZERO,
+            problem: None,
+            winrar: None,
+        };
+        let selected = [(1, false)];
+        assert!(final_check(Some(&scan), &selected).is_ok());
+        assert!(final_check(None, &selected).unwrap_err().contains("quét"));
+        scan.problem = Some("WMI".into());
+        assert!(
+            final_check(Some(&scan), &selected)
+                .unwrap_err()
+                .contains("xác minh")
+        );
+        scan.problem = None;
+        assert!(
+            final_check(Some(&scan), &[(0, false), (1, true)])
+                .unwrap_err()
+                .contains("thiếu rule")
+        );
+        for state in [None, Some(false)] {
+            scan.statuses[1].installed = state;
+            assert!(
+                final_check(Some(&scan), &selected)
+                    .unwrap_err()
+                    .contains("ứng dụng")
+            );
+        }
+    }
+
     fn start_queue(ui: &RelayWindow, state: &State) {
         if ui.get_busy() || ui.get_closing() || ui.get_panel() != 3 {
+            return;
+        }
+        let winrar = state.borrow().info.as_ref().and_then(|s| s.winrar.clone());
+        if ui.get_needs_rar() && (winrar.is_none() || !ui.get_rar_error().is_empty()) {
             return;
         }
         let Some((chosen, repair_only)) = state.borrow_mut().pending.take() else {
@@ -359,7 +434,8 @@ mod desktop {
         ui.set_complete(false);
         std::thread::spawn(move || {
             let result = queue::run(
-                chosen,
+                &chosen,
+                winrar.as_deref(),
                 repair_only,
                 &apps,
                 cancel,
@@ -397,8 +473,10 @@ mod desktop {
                     };
                     let mut state = state.borrow_mut();
                     publish_scan(&ui, &mut state, snapshot);
-                    if let Err(err) = result {
-                        let message = err.to_string();
+                    let outcome = result.map_err(|e| e.to_string()).and_then(|_| {
+                        final_check(state.info.as_ref(), &chosen).map_err(str::to_owned)
+                    });
+                    if let Err(message) = outcome {
                         state.log(format!("Dừng: {message}"));
                         finish(&ui, &mut state, false, "", &message);
                     } else {
@@ -409,7 +487,7 @@ mod desktop {
                             &mut state,
                             true,
                             "Hoàn tất",
-                            "Đã xác minh đủ rule Inbound và Outbound.",
+                            "Đã xác minh đủ rule Inbound và Outbound cho các ứng dụng đã chọn.",
                         );
                     }
                 })
@@ -476,6 +554,36 @@ mod desktop {
         ui.on_begin(move |repair| {
             if let Some(ui) = weak.upgrade() {
                 begin(&ui, &state_, repair);
+            }
+        });
+        let weak = ui.as_weak();
+        let state_ = state.clone();
+        ui.on_choose_rar(move || {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            let selected = (|| -> queue::Result<_> {
+                let Some(dir) = native::folder(native::hwnd(ui.window()))? else {
+                    return Ok(None);
+                };
+                setup::rar_in(&dir)?;
+                Ok(Some(dir))
+            })();
+            match selected {
+                Ok(None) => return,
+                Ok(Some(dir)) => {
+                    ui.set_rar_folder(dir.to_string_lossy().as_ref().into());
+                    ui.set_rar_error(SharedString::default());
+                    if let Some(scan) = &mut state_.borrow_mut().info {
+                        scan.winrar = Some(dir);
+                    }
+                }
+                Err(err) => {
+                    state_.borrow().log(format!("WinRAR: {err}"));
+                    ui.set_rar_error(
+                        "Không tìm thấy Rar.exe hợp lệ. Chọn lại thư mục WinRAR.".into(),
+                    );
+                }
             }
         });
         let weak = ui.as_weak();

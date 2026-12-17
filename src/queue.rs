@@ -73,6 +73,7 @@ pub struct Snapshot {
     pub count: usize,
     pub elapsed: std::time::Duration,
     pub problem: Option<String>,
+    pub winrar: Option<PathBuf>,
 }
 
 pub fn scan(products: &[Product]) -> Result<Snapshot> {
@@ -206,7 +207,13 @@ pub fn scan(products: &[Product]) -> Result<Snapshot> {
             });
         }
     }
+    let winrar = statuses
+        .iter()
+        .any(|s| s.installed == Some(false))
+        .then(setup::winrar)
+        .flatten();
     Ok(Snapshot {
+        winrar,
         statuses,
         helpers: helper_rows,
         count: paths.len(),
@@ -300,7 +307,8 @@ pub struct Progress {
 }
 
 pub fn run(
-    products: Vec<(Product, bool)>,
+    products: &[(usize, bool)],
+    winrar: Option<&Path>,
     repair_only: bool,
     apps: &[Product],
     cancel: Arc<AtomicBool>,
@@ -319,7 +327,8 @@ pub fn run(
         }
     };
     let count = products.len();
-    for (i, (product, allow_install)) in products.into_iter().enumerate() {
+    for (i, &(index, allow_install)) in products.iter().enumerate() {
+        let product = &apps[index];
         let publish = |stage: &str, detail: String, ratio: f32, log: bool| {
             update(Progress {
                 stage: format!("{}/{}  /  {}", i + 1, count, stage),
@@ -335,7 +344,7 @@ pub fn run(
             .ok()
             .and_then(|packages| packages.iter().find(|pkg| pkg.id == product.id));
         let mut owned = None;
-        if !setup::installed(&product)? {
+        if !setup::installed(product)? {
             if !allow_install || repair_only {
                 return Err("Ứng dụng đã thay đổi. Quét lại trước khi cài đặt.".into());
             }
@@ -343,8 +352,7 @@ pub fn run(
                 return Err(format!("Không đọc được danh mục tải: {err}").into());
             }
             let package = package.ok_or("Chưa có nguồn tải đã ký cho ứng dụng này.")?;
-            let path =
-                download_path(&product, package, true)?.ok_or("Không tạo được phiên tải.")?;
+            let path = download_path(product, package, true)?.ok_or("Không tạo được phiên tải.")?;
             download::fetch(package, &path.file, &cancel, |received, total, rate| {
                 let detail = if rate > 0.0 {
                     format!(
@@ -376,7 +384,11 @@ pub fn run(
                 true,
             );
             let verification = trust::verified(package, &path.file)?;
-            let prepared = setup::prepare(&product, &path.file)?;
+            let prepared = setup::prepare(
+                product,
+                &path.file,
+                winrar.ok_or("Chưa chọn thư mục WinRAR.")?,
+            )?;
             ensure_running()?;
             publish(
                 "Đang cài",
@@ -390,7 +402,7 @@ pub fn run(
                     format!("{error} Giữ bộ cài và staging tại {}.", staging.display()).into(),
                 );
             }
-            if !confirm_install(&product) {
+            if !confirm_install(product) {
                 let staging = prepared.retain();
                 return Err(format!(
                     "Chưa xác nhận cài đặt. Giữ bộ cài và staging tại {}.",
@@ -398,17 +410,17 @@ pub fn run(
                 )
                 .into());
             }
-            if !setup::installed(&product)? {
+            if !setup::installed(product)? {
                 return Err("Không tìm thấy ứng dụng đúng phiên bản ở đích đã chọn.".into());
             }
             drop(prepared);
             drop(verification);
             owned = Some(path);
         } else if !repair_only && let Some(package) = package {
-            owned = download_path(&product, package, false)?;
+            owned = download_path(product, package, false)?;
         }
         // Complete protection for the current installation before honoring a queue stop.
-        let paths = checked_paths(&product)?;
+        let paths = checked_paths(product)?;
         if !firewall::scan(&paths)?.is_empty() {
             publish(
                 "Bổ sung rule",
@@ -425,7 +437,7 @@ pub fn run(
             path.cleanup(package)?;
         }
         publish(
-            "Hoàn tất",
+            "Đã xử lý",
             format!("{} · Đã xác minh hai chiều", product.name),
             1.0,
             true,

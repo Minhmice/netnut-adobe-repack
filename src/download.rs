@@ -1,4 +1,4 @@
-use crate::trust::{Package, verified};
+use crate::trust::{Package, matching_file};
 use reqwest::{StatusCode, Url, blocking::Client, header, redirect::Policy};
 use std::{
     error::Error,
@@ -74,9 +74,37 @@ fn fetch_from(
     for path in [destination, partial.as_path(), validator.as_path()] {
         crate::version::validate_local_path(path)?;
     }
+    let interrupted = || io::Error::new(io::ErrorKind::Interrupted, "Đã hủy tải.");
+    if cancel.load(Ordering::Relaxed) {
+        return Err(interrupted().into());
+    }
     if destination.try_exists()? {
-        verified(package, destination)?;
-        return Ok(());
+        if matching_file(package, destination)?.is_some() {
+            return Ok(());
+        }
+        fs::remove_file(destination)?;
+    }
+    let publish = || -> io::Result<()> {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(interrupted());
+        }
+        fs::hard_link(&partial, destination)?;
+        fs::remove_file(&partial)?;
+        fs::remove_file(&validator).or_else(ignore_missing)
+    };
+    let mut start = match fs::metadata(&partial) {
+        Ok(info) => info.len(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => 0,
+        Err(e) => return Err(e.into()),
+    };
+    if start == package.size {
+        progress(start, package.size, 0.0);
+        if matching_file(package, &partial)?.is_some() {
+            return Ok(publish()?);
+        }
+        fs::remove_file(&partial)?;
+        fs::remove_file(&validator).or_else(ignore_missing)?;
+        start = 0;
     }
     let tag = match fs::metadata(&validator) {
         Ok(info) if info.len() <= 512 => fs::read_to_string(&validator)
@@ -84,11 +112,9 @@ fn fetch_from(
             .filter(|s| strong_tag(s)),
         _ => None,
     };
-    let mut start = match (&tag, fs::metadata(&partial)) {
-        (Some(_), Ok(info)) if info.len() < package.size => info.len(),
-        _ => 0,
-    };
-    let interrupted = || io::Error::new(io::ErrorKind::Interrupted, "Đã hủy tải.");
+    if start > package.size || tag.is_none() {
+        start = 0;
+    }
     if cancel.load(Ordering::Relaxed) {
         return Err(interrupted().into());
     }
@@ -182,17 +208,12 @@ fn fetch_from(
         return Err("Tải chưa đủ. Thử lại để tiếp tục.".into());
     }
     progress(received, package.size, 0.0);
-    if let Err(err) = verified(package, &partial) {
-        if err.kind() == io::ErrorKind::InvalidData {
-            fs::remove_file(&validator).or_else(ignore_missing)?;
-            fs::remove_file(&partial)?;
-        }
-        return Err(err.into());
+    if matching_file(package, &partial)?.is_none() {
+        fs::remove_file(&validator).or_else(ignore_missing)?;
+        fs::remove_file(&partial)?;
+        return Err("Kích thước hoặc SHA-256 không khớp.".into());
     }
-    fs::hard_link(&partial, destination)?;
-    fs::remove_file(&partial)?;
-    fs::remove_file(&validator).or_else(ignore_missing)?;
-    Ok(())
+    Ok(publish()?)
 }
 
 #[cfg(windows)]
@@ -237,6 +258,95 @@ fn ignore_missing(error: io::Error) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recovers_complete_partial_and_corrupt_cache() {
+        use std::{net::TcpListener, thread};
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let dir = std::env::temp_dir().join(format!(
+            "netnut-cache-{}-{}",
+            std::process::id(),
+            addr.port()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let dest = dir.join("setup.exe");
+        let partial = dest.with_extension("partial");
+        let tag = dest.with_extension("etag");
+        let p = Package {
+            id: "Photoshop".into(),
+            version: "28.0.1.8".into(),
+            drive_id: String::new(),
+            size: 3,
+            hash: "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD".into(),
+            resource_key: None,
+        };
+        let client = Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(2))
+            .build()
+            .unwrap();
+        let url = Url::parse(&format!("http://{addr}/")).unwrap();
+        let cancel = AtomicBool::new(true);
+        let fetch = || fetch_from(&client, url.clone(), &p, &dest, &cancel, |_, _, _| {});
+        fs::write(&partial, b"abc").unwrap();
+        assert!(fetch().unwrap_err().to_string().contains("hủy"));
+        assert_eq!(fs::read(&partial).unwrap(), b"abc");
+        cancel.store(false, Ordering::Relaxed);
+        // No server is accepting requests yet: both recoveries must be entirely local.
+        fetch().unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"abc");
+        assert!(!partial.exists());
+        fs::write(&dest, b"xyz").unwrap();
+        fs::write(&partial, b"abc").unwrap();
+        fs::write(&tag, b"\"v1\"").unwrap();
+        fetch().unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"abc");
+        assert!(!partial.exists() && !tag.exists());
+        let worker = thread::spawn(move || {
+            for _ in 0..3 {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(2)))
+                    .unwrap();
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    let mut byte = [0];
+                    stream.read_exact(&mut byte).unwrap();
+                    request.push(byte[0]);
+                }
+                assert!(
+                    !String::from_utf8(request)
+                        .unwrap()
+                        .to_lowercase()
+                        .contains("range:")
+                );
+                stream
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc",
+                    )
+                    .unwrap();
+            }
+        });
+        for damaged in [b"xy".as_slice(), b"xyz"] {
+            fs::write(&dest, damaged).unwrap();
+            fetch().unwrap();
+            assert_eq!(fs::read(&dest).unwrap(), b"abc");
+        }
+        fs::remove_file(&dest).unwrap();
+        fs::write(&partial, b"xyz").unwrap();
+        fs::write(&tag, b"\"v1\"").unwrap();
+        fetch().unwrap();
+        worker.join().unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"abc");
+        assert!(!partial.exists() && !tag.exists());
+        fs::remove_file(&dest).unwrap();
+        fs::create_dir(&dest).unwrap();
+        assert!(fetch().is_err());
+        assert!(dest.is_dir());
+        fs::remove_dir(&dest).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     fn resumes_interrupted_download_and_rejects_wrong_digest() {

@@ -310,7 +310,7 @@ fn product_details(
     }
 }
 
-fn winrar() -> io::Result<PathBuf> {
+fn program_files() -> io::Result<PathBuf> {
     let mut path = ptr::null_mut();
     let status =
         unsafe { SHGetKnownFolderPath(&FOLDERID_ProgramFiles, 0, ptr::null_mut(), &mut path) };
@@ -327,12 +327,87 @@ fn winrar() -> io::Result<PathBuf> {
     unsafe {
         CoTaskMemFree(path.cast());
     }
-    let rar = root.join("WinRAR").join("Rar.exe");
-    crate::version::validate_local_path(&rar)?;
-    if !fs::metadata(&rar)?.is_file() {
-        return Err(invalid("Không tìm thấy WinRAR Rar.exe."));
+    Ok(root)
+}
+
+pub fn rar_in(folder: &Path) -> io::Result<PathBuf> {
+    let rar = folder.join("Rar.exe");
+    verify_entry(&rar)?;
+    if !version_strings(&rar)?
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("WinRAR"))
+    {
+        return Err(invalid("Rar.exe không có thông tin sản phẩm WinRAR."));
     }
     Ok(rar)
+}
+
+fn winrar_directory(value: &str) -> Option<PathBuf> {
+    let path = Path::new(value.trim().trim_matches('"'));
+    if !path.is_absolute() || path.to_str()?.contains('/') {
+        return None;
+    }
+    if path.file_name()?.eq_ignore_ascii_case("WinRAR.exe") {
+        return path.parent().map(Path::to_owned);
+    }
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+    {
+        return None;
+    }
+    Some(path.to_owned())
+}
+
+fn registered_winrar(key: &str, name: &str, view: u32) -> Option<PathBuf> {
+    use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
+    let key = wide(OsStr::new(key));
+    let name = wide(OsStr::new(name));
+    let mut value = [0u16; 1024];
+    let mut bytes = std::mem::size_of_val(&value) as u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            key.as_ptr(),
+            name.as_ptr(),
+            RRF_RT_REG_SZ | view,
+            ptr::null_mut(),
+            value.as_mut_ptr().cast(),
+            &mut bytes,
+        )
+    };
+    if status != 0 {
+        return None;
+    }
+    let end = value.iter().position(|&unit| unit == 0)?;
+    winrar_directory(&String::from_utf16(&value[..end]).ok()?)
+}
+
+pub fn winrar() -> Option<PathBuf> {
+    use windows_sys::Win32::System::Registry::{RRF_SUBKEY_WOW6432KEY, RRF_SUBKEY_WOW6464KEY};
+    let default = program_files().ok().map(|dir| dir.join("WinRAR"));
+    let registered = [RRF_SUBKEY_WOW6464KEY, RRF_SUBKEY_WOW6432KEY]
+        .into_iter()
+        .flat_map(|view| {
+            [
+                (
+                    r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\WinRAR.exe",
+                    "",
+                ),
+                (r"SOFTWARE\WinRAR", "exe64"),
+                (r"SOFTWARE\WinRAR", "exe32"),
+                (
+                    r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\WinRAR archiver",
+                    "InstallLocation",
+                ),
+            ]
+            .into_iter()
+            .filter_map(move |(key, name)| registered_winrar(key, name, view))
+        });
+    default
+        .into_iter()
+        .chain(registered)
+        .find(|dir| rar_in(dir).is_ok())
 }
 
 struct Stage(PathBuf, bool);
@@ -645,14 +720,14 @@ pub struct Prepared {
 }
 
 /// The caller must hold `trust::verified`'s read-only source handle throughout preparation.
-pub fn prepare(product: &crate::Product, source: &Path) -> Result<Prepared> {
+pub fn prepare(product: &crate::Product, source: &Path, winrar: &Path) -> Result<Prepared> {
     let (entry, _, _) = product_details(product)?;
     crate::version::validate_local_path(source)?;
     if source.file_name() != Some(OsStr::new(product.filename)) {
         return Err(invalid("Tên gói cài đặt không khớp sản phẩm.").into());
     }
     regular(source)?;
-    let rar = winrar()?;
+    let rar = rar_in(winrar)?;
     let mount = if product.id == "Photoshop" {
         Some(Mounted::open(source)?)
     } else {
@@ -933,6 +1008,31 @@ mod tests {
 
     const HEADER: &str = "Archive: fixture.exe\nDetails: RAR 5, SFX\n";
     const REQUIRED: &str = "        Name: Fixture\\AUTORUN.exe\n        Type: File\n       Ratio: 100%\n\n        Name: Fixture\\install\\config.ini\n        Type: File\n       Ratio: 100%\n\n        Name: Fixture\\install\\products\\Driver.xml\n        Type: File\n       Ratio: 100%\n";
+
+    #[test]
+    fn winrar_locations_accept_custom_directories_and_executable_entries() {
+        let expected = Path::new(r"D:\Tools Suite\WinRAR");
+        for value in [
+            r#""D:\Tools Suite\WinRAR\WinRAR.exe""#,
+            r"D:\Tools Suite\WinRAR\",
+            r"D:\Tools Suite\WinRAR\WinRAR.exe",
+        ] {
+            assert_eq!(winrar_directory(value).as_deref(), Some(expected));
+        }
+        for value in [
+            "",
+            "WinRAR.exe",
+            r"Tools\WinRAR",
+            r"D:\Apps\WinRAR.exe /foo",
+            r"D:\Apps\Other.exe",
+        ] {
+            assert!(winrar_directory(value).is_none(), "{value}");
+        }
+        let dir = Stage::new().unwrap();
+        assert!(rar_in(&dir.0).is_err());
+        fs::write(dir.0.join("Rar.exe"), b"not an executable").unwrap();
+        assert!(rar_in(&dir.0).is_err());
+    }
 
     #[test]
     fn rejects_unsafe_archive_members() {
