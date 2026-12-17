@@ -73,19 +73,8 @@ struct Envelope {
 
 const CATALOG_LIMIT: usize = 32_768;
 
-pub fn load_catalog(directory: &Path, products: &[Product]) -> io::Result<Vec<Package>> {
-    let path = directory.join("RELAY.catalog");
-    #[cfg(windows)]
-    crate::version::validate_local_path(&path)?;
-    let file = match File::open(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(error),
-    };
-    let mut input = Vec::new();
-    file.take((CATALOG_LIMIT + 1) as u64)
-        .read_to_end(&mut input)?;
-    verify_catalog(&input, products)
+pub fn load_catalog(products: &[Product]) -> io::Result<Vec<Package>> {
+    verify_catalog(include_bytes!("../assets/catalog.json"), products)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 

@@ -6,7 +6,6 @@ use relay_inventory::{
 use ring::rand::{SecureRandom, SystemRandom};
 use std::{
     collections::BTreeSet,
-    env,
     error::Error,
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
@@ -26,15 +25,6 @@ pub fn apps() -> io::Result<[Product; 4]> {
         &desktop_windows::known_folder(&FOLDERID_ProgramFiles)?,
         &desktop_windows::known_folder(&FOLDERID_ProgramFilesCommonX86)?,
     ))
-}
-
-pub fn catalog() -> io::Result<Vec<Package>> {
-    let exe = env::current_exe()?;
-    trust::load_catalog(
-        exe.parent()
-            .ok_or_else(|| io::Error::other("Không đọc được thư mục RELAY."))?,
-        &apps()?,
-    )
 }
 
 fn exists(path: &Path) -> Result<bool> {
@@ -64,7 +54,7 @@ fn checked_paths(app: &Product) -> Result<Vec<&Path>> {
 }
 
 pub struct Status {
-    pub installed: bool,
+    pub installed: Option<bool>,
     pub gap: bool,
     pub label: String,
 }
@@ -98,7 +88,7 @@ pub fn scan(products: &[Product]) -> Result<Snapshot> {
             Ok(true) => match checked_paths(app) {
                 Ok(paths) => (
                     Status {
-                        installed: true,
+                        installed: Some(true),
                         gap: false,
                         label: String::new(),
                     },
@@ -106,7 +96,7 @@ pub fn scan(products: &[Product]) -> Result<Snapshot> {
                 ),
                 Err(err) => (
                     Status {
-                        installed: false,
+                        installed: None,
                         gap: false,
                         label: err.to_string(),
                     },
@@ -115,7 +105,7 @@ pub fn scan(products: &[Product]) -> Result<Snapshot> {
             },
             Ok(false) => (
                 Status {
-                    installed: false,
+                    installed: Some(false),
                     gap: false,
                     label: "Chưa cài đúng phiên bản".into(),
                 },
@@ -123,7 +113,7 @@ pub fn scan(products: &[Product]) -> Result<Snapshot> {
             ),
             Err(err) => (
                 Status {
-                    installed: false,
+                    installed: None,
                     gap: false,
                     label: err.to_string(),
                 },
@@ -135,7 +125,11 @@ pub fn scan(products: &[Product]) -> Result<Snapshot> {
         statuses.push(state);
     }
     let paths: Vec<_> = all.into_iter().collect();
-    let active = firewall::scan(&paths);
+    let active = if paths.is_empty() {
+        Ok(Vec::new())
+    } else {
+        firewall::scan(&paths)
+    };
     let gaps = match &active {
         Ok(gaps) => gaps.as_slice(),
         Err(err) => {
@@ -144,7 +138,7 @@ pub fn scan(products: &[Product]) -> Result<Snapshot> {
         }
     };
     for (status, app_paths) in statuses.iter_mut().zip(&targets) {
-        if !status.installed {
+        if status.installed != Some(true) {
             continue;
         }
         if active.is_err() {
@@ -306,13 +300,14 @@ pub struct Progress {
 }
 
 pub fn run(
-    products: Vec<Product>,
+    products: Vec<(Product, bool)>,
     repair_only: bool,
+    apps: &[Product],
     cancel: Arc<AtomicBool>,
     update: impl Fn(Progress),
     confirm_install: impl Fn(&Product) -> bool,
 ) -> Result<()> {
-    let catalog_result = catalog();
+    let catalog_result = trust::load_catalog(apps);
     let ensure_running = || {
         if cancel.load(Ordering::Relaxed) {
             Err(io::Error::new(
@@ -324,7 +319,7 @@ pub fn run(
         }
     };
     let count = products.len();
-    for (i, product) in products.into_iter().enumerate() {
+    for (i, (product, allow_install)) in products.into_iter().enumerate() {
         let publish = |stage: &str, detail: String, ratio: f32, log: bool| {
             update(Progress {
                 stage: format!("{}/{}  /  {}", i + 1, count, stage),
@@ -341,8 +336,8 @@ pub fn run(
             .and_then(|packages| packages.iter().find(|pkg| pkg.id == product.id));
         let mut owned = None;
         if !setup::installed(&product)? {
-            if repair_only {
-                return Err("Chưa xác nhận cài ứng dụng đúng phiên bản; không sửa rule.".into());
+            if !allow_install || repair_only {
+                return Err("Ứng dụng đã thay đổi. Quét lại trước khi cài đặt.".into());
             }
             if let Err(err) = &catalog_result {
                 return Err(format!("Không đọc được danh mục tải: {err}").into());

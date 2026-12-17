@@ -31,6 +31,17 @@ fn rejects_same_size_file_with_wrong_hash() {
 }
 
 #[test]
+fn embedded_downloads_cover_each_product_once() {
+    let apps = products(Path::new(""), Path::new(""));
+    let packages = relay_inventory::trust::load_catalog(&apps).unwrap();
+    let ids: HashSet<_> = packages.iter().map(|p| &p.drive_id).collect();
+    assert_eq!(ids.len(), apps.len());
+    for app in apps {
+        assert!(packages.iter().any(|p| p.id == app.id));
+    }
+}
+
+#[test]
 fn rejects_unsigned_catalog() {
     let apps = products(Path::new(""), Path::new(""));
     let catalog = br#"{"Data":"W10=","Signature":"AA=="}"#;

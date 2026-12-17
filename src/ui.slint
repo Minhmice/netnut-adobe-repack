@@ -114,6 +114,8 @@ export component RelayWindow inherits Window {
     in-out property <bool> busy;
     in-out property <bool> cancellable;
     in-out property <bool> can-repair;
+    in-out property <bool> can-run;
+    in-out property <string> confirmation;
     in-out property <bool> motion;
     in-out property <bool> complete;
     in-out property <float> phase;
@@ -131,7 +133,7 @@ export component RelayWindow inherits Window {
     in-out property <string> stage: "Chọn ứng dụng";
     in-out property <string> detail: "Ứng dụng đã cài sẽ được kiểm tra, không cài lại.";
     in-out property <string> selection: "0 APP   /   0.0 GiB";
-    in-out property <string> run-label: "Kiểm tra và áp rule";
+    in-out property <string> run-label: "Chọn ứng dụng";
     in-out property <int> selected;
     in-out property <int> panel;
     in-out property <int> hover-row: -1;
@@ -151,6 +153,7 @@ export component RelayWindow inherits Window {
     callback pick-all();
     callback folder(int);
     callback begin(bool);
+    callback proceed();
     callback cancel();
     function submit() { root.unlock(password.text); password.text = ""; }
 
@@ -175,7 +178,7 @@ export component RelayWindow inherits Window {
                 Label { text: "NETNUT"; font-size: 21px; font-weight: 700; }
                 Rectangle { width: 20px; }
                 Label { text: "Adobe Offline Manager"; color: #b4b8ba; horizontal-stretch: 1; }
-                Mono { text: "WINDOWS  /  X64     1.1"; }
+                Mono { text: "WINDOWS  /  X64     0.1.2"; }
             }
         }
         Rectangle {
@@ -226,7 +229,7 @@ export component RelayWindow inherits Window {
                         Label { text: root.detail; color: #b4b8ba; wrap: word-wrap; min-height: 46px; vertical-alignment: top; }
                         Rectangle { height: 10px; }
                         RelayButton {
-                            primary: true; text: root.run-label; enabled: !root.busy && root.selected > 0;
+                            primary: true; text: root.run-label; enabled: !root.busy && root.can-run;
                             clicked => { root.begin(false); }
                         }
                         if root.cancellable: Rectangle { height: 8px; }
@@ -346,9 +349,9 @@ export component RelayWindow inherits Window {
                     padding-bottom: root.panel == 1 ? 22px : 30px;
                     HorizontalLayout {
                         spacing: 18px;
-                        Label { text: root.panel == 1 ? "Helper" : "Logs"; font-size: root.panel == 1 ? 26px : 24px; font-weight: 600; }
+                        Label { text: root.panel == 1 ? "Helper" : root.panel == 3 ? "Xác nhận tác vụ" : "Logs"; font-size: root.panel == 1 ? 26px : 24px; font-weight: 600; }
                         Label { text: root.panel == 1 ? (root.helpers.length > 0 ? root.helpers.length + " helper  ·  Kết quả quét gần nhất" : "Chưa có kết quả quét") : ""; color: #b4b8ba; horizontal-stretch: 1; }
-                        panel-close := RelayButton { width: 72px; text: "Đóng"; clicked => { root.panel = 0; } }
+                        panel-close := RelayButton { width: 82px; text: root.panel == 3 ? "Hủy" : "Đóng"; clicked => { root.panel = 0; } }
                     }
                     Rectangle { height: root.panel == 1 ? 12px : 20px; }
                     if root.panel == 1: HorizontalLayout {
@@ -373,6 +376,17 @@ export component RelayWindow inherits Window {
                                 }
                             }
                         }
+                    }
+                    if root.panel == 3: ScrollView {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            alignment: start;
+                            Label { text: root.confirmation; wrap: word-wrap; font-size: 16px; }
+                        }
+                    }
+                    if root.panel == 3: HorizontalLayout {
+                        alignment: end; padding-top: 16px;
+                        RelayButton { primary: true; text: "Xác nhận và chạy"; clicked => { root.proceed(); } }
                     }
                     if root.panel == 2: ScrollView {
                         vertical-stretch: 1;
@@ -400,8 +414,8 @@ export component RelayWindow inherits Window {
                     }
                 }
                 Label { text: root.status; horizontal-stretch: 1; color: #b4b8ba; wrap: word-wrap; font-size: 14px; }
-                if root.unlocked: VerticalLayout { alignment: center; RelayButton { text: "Helper"; width: 104px; clicked => { root.panel = root.panel == 1 ? 0 : 1; root.focus-panel(); } } }
-                if root.unlocked: VerticalLayout { alignment: center; RelayButton { text: "Logs"; width: 92px; clicked => { root.panel = root.panel == 2 ? 0 : 2; root.focus-panel(); } } }
+                if root.unlocked && root.panel != 3: VerticalLayout { alignment: center; RelayButton { text: "Helper"; width: 104px; clicked => { root.panel = root.panel == 1 ? 0 : 1; root.focus-panel(); } } }
+                if root.unlocked && root.panel != 3: VerticalLayout { alignment: center; RelayButton { text: "Logs"; width: 92px; clicked => { root.panel = root.panel == 2 ? 0 : 2; root.focus-panel(); } } }
             }
         }
     }

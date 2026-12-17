@@ -35,6 +35,7 @@ mod desktop {
 
     struct Dashboard {
         apps: Vec<Product>,
+        pending: Option<(Vec<(Product, bool)>, bool)>,
         picked: [bool; 4],
         info: Option<queue::Snapshot>,
         rows: Rc<VecModel<AppRow>>,
@@ -57,6 +58,9 @@ mod desktop {
                     .map_or(0, |p| p.size)
             };
             let mut total = 0;
+            let mut install = false;
+            let mut missing_source = false;
+            let mut unknown = false;
             let rows = self
                 .apps
                 .iter()
@@ -64,8 +68,15 @@ mod desktop {
                 .map(|(i, app)| {
                     let info = self.info.as_ref().and_then(|s| s.statuses.get(i));
                     let bytes = size(app.id);
-                    if self.picked[i] && info.is_some_and(|s| !s.installed) {
-                        total += bytes;
+                    let installed = info.and_then(|s| s.installed);
+                    let unavailable = installed == Some(false) && bytes == 0;
+                    if self.picked[i] {
+                        unknown |= installed.is_none();
+                        missing_source |= unavailable;
+                        if installed == Some(false) {
+                            install = true;
+                            total += bytes;
+                        }
                     }
                     let version = if bytes == 0 {
                         format!("2027   /   {}", app.version)
@@ -82,11 +93,16 @@ mod desktop {
                         tint: Color::from_argb_encoded(0xff000000 | TINTS[i]),
                         stipple: self.stipples[i].clone(),
                         version: version.into(),
-                        status: info.map_or("Đang kiểm tra…", |s| s.label.as_str()).into(),
+                        status: if unavailable {
+                            "Thiếu nguồn tải đã ký"
+                        } else {
+                            info.map_or("Đang kiểm tra…", |s| s.label.as_str())
+                        }
+                        .into(),
                         folder: app.root.to_string_lossy().as_ref().into(),
                         picked: self.picked[i],
                         ready: self.info.as_ref().is_some_and(|s| s.problem.is_none())
-                            && info.is_some_and(|s| s.installed && !s.gap),
+                            && info.is_some_and(|s| s.installed == Some(true) && !s.gap),
                     }
                 })
                 .collect::<Vec<_>>();
@@ -104,8 +120,15 @@ mod desktop {
             ui.set_selection(
                 format!("{count} APP   /   {:.1} GiB", total as f64 / 1073741824.0).into(),
             );
+            ui.set_can_run(count > 0 && !unknown && !missing_source);
             ui.set_run_label(
-                if total > 0 {
+                if count == 0 {
+                    "Chọn ứng dụng"
+                } else if unknown {
+                    "Kiểm tra lại thư mục"
+                } else if missing_source {
+                    "Thiếu nguồn tải"
+                } else if install {
                     "Tải và cài đặt"
                 } else {
                     "Kiểm tra và áp rule"
@@ -157,10 +180,11 @@ mod desktop {
                 let ready = snapshot
                     .statuses
                     .iter()
-                    .filter(|app| app.installed && !app.gap && snapshot.problem.is_none())
+                    .filter(|app| {
+                        app.installed == Some(true) && !app.gap && snapshot.problem.is_none()
+                    })
                     .count();
                 let sources = match &state.sources {
-                    Ok(packages) if packages.is_empty() => "Chưa có nguồn Drive".into(),
                     Ok(packages) => format!("{} nguồn tải đã ký", packages.len()),
                     Err(_) => "Danh mục lỗi · xem Logs".into(),
                 };
@@ -229,7 +253,7 @@ mod desktop {
         // Slint callbacks are Send; the UI-owned state is retrieved in the event loop.
         NEXT.with(|slot| *slot.borrow_mut() = Some(return_to));
         std::thread::spawn(move || {
-            let sources = queue::catalog().map_err(|err| err.to_string());
+            let sources = trust::load_catalog(&apps).map_err(|err| err.to_string());
             let snapshot = queue::scan(&apps);
             let _ = weak.upgrade_in_event_loop(move |ui| {
                 NEXT.with(|slot| {
@@ -271,42 +295,56 @@ mod desktop {
     }
 
     fn begin(ui: &RelayWindow, state: &State, repair_only: bool) {
-        if ui.get_busy() {
+        if ui.get_busy() || ui.get_closing() || (!repair_only && !ui.get_can_run()) {
             return;
         }
-        let chosen: Vec<_> = {
-            let state = state.borrow();
-            state
-                .apps
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| {
-                    if repair_only {
-                        state.info.as_ref().is_some_and(|s| s.statuses[*i].gap)
-                    } else {
-                        state.picked[*i]
-                    }
-                })
-                .map(|(_, app)| app.clone())
-                .collect()
+        let mut state = state.borrow_mut();
+        let Some(snapshot) = &state.info else {
+            return;
         };
-        if chosen.is_empty() {
+        let mut chosen = Vec::new();
+        let mut lines = Vec::new();
+        let mut install = false;
+        for (i, (app, status)) in state.apps.iter().zip(&snapshot.statuses).enumerate() {
+            let selected = if repair_only {
+                status.gap
+            } else {
+                state.picked[i]
+            };
+            if !selected {
+                continue;
+            }
+            chosen.push((app.clone(), status.installed == Some(false)));
+            let action = if status.installed == Some(false) {
+                install = true;
+                "Tải và cài"
+            } else {
+                "Kiểm tra rule"
+            };
+            lines.push(format!("{action} · {}\n{}", app.name, app.root.display()));
+        }
+        if lines.is_empty() {
             return;
         }
-        let mut message = chosen
-            .iter()
-            .map(|app| format!("{}: {}", app.name, app.root.display()))
-            .collect::<Vec<_>>()
-            .join("\n");
-        message.push_str("\n\nChỉ thêm rule chặn Inbound và Outbound còn thiếu, kể cả LAN và helper dùng chung. Tiếp tục?");
-        if !repair_only {
-            message.push_str("\nNếu cần cài: chỉ tiếp tục với nguồn bạn tin cậy. Chọn đúng thư mục, bỏ qua phần mềm đi kèm và không mở Adobe trước khi NETNUT kiểm tra.");
+        if install {
+            lines.push("Chỉ cài từ nguồn bạn tin cậy. Chọn đúng thư mục, bỏ qua phần mềm đi kèm và không mở Adobe trước khi kiểm tra xong.".into());
         }
-        let owner = native::hwnd(ui.window());
-        if !native::confirm(owner, &message) {
+        lines.push("NETNUT sẽ thêm rule chặn Inbound và Outbound còn thiếu, kể cả LAN và helper dùng chung.".into());
+        ui.set_confirmation(lines.join("\n\n").into());
+        state.pending = Some((chosen, repair_only));
+        ui.set_panel(3);
+        ui.invoke_focus_panel();
+    }
+
+    fn start_queue(ui: &RelayWindow, state: &State) {
+        if ui.get_busy() || ui.get_closing() || ui.get_panel() != 3 {
             return;
         }
-        let owner = owner as usize;
+        let Some((chosen, repair_only)) = state.borrow_mut().pending.take() else {
+            return;
+        };
+        ui.set_panel(0);
+        let owner = native::hwnd(ui.window()) as usize;
         let weak = ui.as_weak();
         let cancel = Arc::new(AtomicBool::new(false));
         let apps = state.borrow().apps.clone();
@@ -323,6 +361,7 @@ mod desktop {
             let result = queue::run(
                 chosen,
                 repair_only,
+                &apps,
                 cancel,
                 |progress| {
                     let _ = weak.upgrade_in_event_loop(move |ui| {
@@ -441,6 +480,13 @@ mod desktop {
         });
         let weak = ui.as_weak();
         let state_ = state.clone();
+        ui.on_proceed(move || {
+            if let Some(ui) = weak.upgrade() {
+                start_queue(&ui, &state_);
+            }
+        });
+        let weak = ui.as_weak();
+        let state_ = state.clone();
         ui.on_cancel(move || {
             if let Some(ui) = weak.upgrade() {
                 if let Some(stop) = &state_.borrow().stop {
@@ -455,6 +501,7 @@ mod desktop {
         let ui = RelayWindow::new()?;
         let state = Rc::new(RefCell::new(Dashboard {
             apps: Vec::new(),
+            pending: None,
             picked: [false; 4],
             info: None,
             rows: Rc::new(VecModel::default()),

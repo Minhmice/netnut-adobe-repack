@@ -29,15 +29,16 @@ cargo build --locked --release --bin netnut-adobe-repack
 
 1. Chạy `netnut-adobe-repack.exe`, nhập mật khẩu ở trên và chọn **Mở khóa**.
 2. **Quét lại** để đọc trạng thái hiện tại. Nếu cài khác đường dẫn mặc định, dùng **Thư mục** trên dòng ứng dụng tương ứng.
-3. **Helper** hiển thị đường dẫn và hai cột `INBOUND` / `OUTBOUND`. **Logs** ghi kết quả quét. Chỉ xem hai mục này không yêu cầu áp quy tắc mới.
-4. Muốn thay đổi tường lửa, kiểm tra phạm vi trong hộp xác nhận trước khi cấp quyền quản trị. Quét lại sau khi cập nhật hoặc di chuyển ứng dụng.
+3. Chọn ứng dụng. **Tải và cài đặt** chỉ tải những bản còn thiếu; **Kiểm tra và áp rule** dành cho các bản đã cài. Kiểm tra từng đường dẫn rồi chọn **Xác nhận và chạy** hoặc **Hủy**. Nếu trình cài yêu cầu thao tác, hoàn tất rồi xác nhận kết quả trong NETNUT.
+4. **Helper** hiển thị hai chiều kết nối. **Logs** ghi kết quả quét và lỗi tải. Nếu tải thất bại, kiểm tra kết nối và quyền truy cập Drive trước khi thử lại.
+5. Windows có thể yêu cầu quyền quản trị khi bổ sung rule. Quét lại sau khi cập nhật hoặc di chuyển ứng dụng.
 
 > [!WARNING]
 > Quy tắc chặn có thể ảnh hưởng cả mạng LAN, đồng bộ, cập nhật và ứng dụng khác dùng chung helper. Để xem hoặc tắt một quy tắc, mở `wf.msc`, tìm đúng đường dẫn trong **Inbound Rules** và **Outbound Rules** rồi chọn **Disable Rule** cho từng chiều cần khôi phục.
 
 ## Phạm vi bảo vệ
 
-- **Không kèm bộ cài Adobe, liên kết tải hay danh mục riêng.** Không có `RELAY.catalog` hợp lệ, bạn vẫn có thể rà và bổ sung quy tắc cho ứng dụng đã cài. Tính năng tải cần danh mục có chữ ký hợp lệ và kiểm tra kích thước, SHA-256 của tệp.
+- **EXE có sẵn bốn nguồn Drive, không chứa bộ cài.** Không cần tệp danh mục rời. Các ID Drive công khai. NETNUT kiểm tra chữ ký danh mục, dung lượng và SHA-256 của từng tệp. Việc khớp mã băm không chứng minh đây là bộ cài chính thức hay an toàn. Chỉ tiếp tục nếu bạn tin nguồn và có quyền sử dụng.
 - **Kết quả quét có phạm vi.** Trạng thái đủ quy tắc chỉ áp dụng cho những tệp NETNUT nhận diện tại thời điểm quét, không phải bằng chứng mọi lưu lượng đều bị chặn.
 
 <details>
