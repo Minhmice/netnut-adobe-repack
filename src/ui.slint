@@ -1,0 +1,415 @@
+import { ScrollView } from "std-widgets.slint";
+
+export struct AppRow {
+    name: string, badge: string, version: string, status: string, folder: string,
+    tint: color, stipple: image, picked: bool, ready: bool,
+}
+
+export struct HelperRow {
+    group: string, name: string, path: string, inbound: string, outbound: string,
+}
+
+component Label inherits Text {
+    color: #f4f5f0;
+    font-family: "Segoe UI";
+    font-size: 15px;
+    vertical-alignment: center;
+}
+
+component Mono inherits Label {
+    color: #b4b8ba;
+    font-family: "Consolas";
+    font-size: 13px;
+}
+
+component RelayButton inherits FocusScope {
+    in property <string> text;
+    in property <bool> primary;
+    out property <bool> hovered: hit.has-hover || root.has-focus;
+    in property <length> font-size: root.primary ? 16px : 14px;
+    in property <length> inset: root.primary ? 18px : 15px;
+    callback clicked();
+    min-width: min-content.preferred-width + 2 * root.inset + (root.primary ? 25px : 0px);
+    preferred-width: root.min-width;
+    horizontal-stretch: 0;
+    height: root.primary ? 49px : 39px;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    key-pressed(event) => {
+        if root.enabled && (event.text == " " || event.text == Key.Return) { root.clicked(); accept } else { reject }
+    }
+    Rectangle {
+        border-radius: 5px;
+        border-width: 1px;
+        border-color: root.has-focus ? white : hit.has-hover && root.enabled ? #c4f26c : #414447;
+        background: root.primary ? #c4f26c : #212326;
+        opacity: !root.enabled ? 0.48 : hit.pressed ? 0.7 : hit.has-hover ? 0.86 : 1;
+        min-content := Label {
+            x: root.inset; width: parent.width - 2 * root.inset;
+            text: root.text; font-size: root.font-size; horizontal-alignment: root.primary ? left : center;
+            color: root.primary ? #11160b : #e3e5e1; font-weight: root.primary ? 600 : 400;
+        }
+        if root.primary: Rectangle {
+            x: parent.width - 42px; width: 23px; height: 9px;
+            Rectangle { x: 0px; y: 4px; width: 22px; height: 1px; background: #11160b; }
+            for bit in 9: Rectangle { x: (21 - abs(4 - bit)) * 1px; y: bit * 1px; width: 1.4px; height: 1px; background: #11160b; }
+        }
+    }
+    hit := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.focus(); root.clicked(); } }
+}
+
+component Tick inherits Rectangle {
+    in property <color> fill;
+    width: 15px; height: 14px;
+    for n in 5: Rectangle {
+        x: n * 3px; y: (9 - abs(1 - n) * 3) * 1px;
+        width: 3px; height: 5px; background: root.fill;
+    }
+}
+
+component PixelPick inherits FocusScope {
+    in property <bool> picked;
+    in property <bool> motion;
+    in property <string> name;
+    out property <bool> hovered: target.has-hover || root.has-focus;
+    property <float> fill: picked ? 1 : 0;
+    animate fill { duration: root.motion ? 180ms : 0ms; }
+    callback flipped();
+    accessible-role: checkbox;
+    accessible-label: root.name;
+    accessible-checkable: true;
+    accessible-checked: root.picked;
+    accessible-action-default => { if root.enabled { root.flipped(); } }
+    key-pressed(event) => {
+        if root.enabled && (event.text == " " || event.text == Key.Return) { root.flipped(); accept } else { reject }
+    }
+    Rectangle {
+        x: 0; width: 22px; height: 22px;
+        background: #101313;
+        border-color: root.has-focus ? white : root.picked || target.has-hover ? #c4f26c : #7d8380;
+        border-width: root.has-focus ? 2px : 1px;
+        border-radius: 2px;
+        opacity: root.enabled ? 1 : 0.5;
+        clip: true;
+        for i in 16: Rectangle {
+            x: mod(i,4) * 5.5px; y: floor(i/4) * 5.5px; width: 5.5px; height: 5.5px;
+            visible: root.fill > mod(i * 11, 16) / 16;
+            background: #c4f26c;
+        }
+        if root.fill > 0.5: Tick { x: 3.5px; y: 4px; fill: #141a0f; }
+    }
+    target := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.focus(); root.flipped(); } }
+}
+
+export component RelayWindow inherits Window {
+    title: "NETNUT  /  netnut-adobe-repack";
+    in-out property <bool> setup-lock;
+    preferred-width: 1134px;
+    preferred-height: 714px;
+    min-width: 924px;
+    min-height: 602px;
+    background: #191a1d;
+    default-font-family: "Segoe UI";
+    in-out property <bool> unlocked;
+    in-out property <bool> busy;
+    in-out property <bool> cancellable;
+    in-out property <bool> can-repair;
+    in-out property <bool> motion;
+    in-out property <bool> complete;
+    in-out property <float> phase;
+    in-out property <image> art;
+    in-out property <image> veil;
+    in-out property <image> brand-veil;
+    in-out property <float> exit-progress;
+    in-out property <image> footer-art;
+    in-out property <image> divider-art;
+    in-out property <image> sweep-art;
+    in-out property <[image]> badges;
+    in-out property <float> progress;
+    in-out property <string> status: "Đã khóa   /   Xác thực trên thiết bị";
+    in-out property <string> login-error;
+    in-out property <string> stage: "Chọn ứng dụng";
+    in-out property <string> detail: "Ứng dụng đã cài sẽ được kiểm tra, không cài lại.";
+    in-out property <string> selection: "0 APP   /   0.0 GiB";
+    in-out property <string> run-label: "Kiểm tra và áp rule";
+    in-out property <int> selected;
+    in-out property <int> panel;
+    in-out property <int> hover-row: -1;
+    out property <int> shell-width: round(root.width / 1px);
+    out property <int> shell-height: round(root.height / 1px);
+    in-out property <bool> closing;
+    in-out property <[AppRow]> apps;
+    in-out property <[HelperRow]> helpers;
+    in-out property <[string]> logs;
+    callback unlock(string);
+    callback focus-lock();
+    focus-lock => { password.focus(); }
+    callback focus-panel();
+    focus-panel => { if root.panel != 0 { panel-close.focus(); } }
+    callback scan();
+    callback pick(int);
+    callback pick-all();
+    callback folder(int);
+    callback begin(bool);
+    callback cancel();
+    function submit() { root.unlock(password.text); password.text = ""; }
+
+    shell := Rectangle {
+        width: root.width * (1 - 0.035 * root.exit-progress);
+        height: root.height * (1 - 0.035 * root.exit-progress);
+        clip: root.closing;
+        Rectangle {
+            y: 0px; height: 66px;
+            Rectangle { height: 1px; y: parent.height - 1px; background: #37393d; }
+            HorizontalLayout {
+                padding-left: 28px; padding-right: 28px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 40px; height: 40px;
+                        Image { width: 40px; height: 40px; source: @image-url("../assets/relay-40.png"); }
+                        Image { width: 40px; height: 40px; source: root.brand-veil; image-fit: fill; image-rendering: pixelated; }
+                    }
+                }
+                Rectangle { width: 12px; }
+                Label { text: "NETNUT"; font-size: 21px; font-weight: 700; }
+                Rectangle { width: 20px; }
+                Label { text: "Adobe Offline Manager"; color: #b4b8ba; horizontal-stretch: 1; }
+                Mono { text: "WINDOWS  /  X64     1.1"; }
+            }
+        }
+        Rectangle {
+            y: 66px; height: shell.height - 134px; width: shell.width;
+            Rectangle {
+                width: parent.width; height: parent.height;
+                visible: root.panel == 0;
+                left-pane := Rectangle {
+                    x: 0px; width: parent.width * (root.unlocked ? 0.441341 : 0.5); height: parent.height;
+                    background: root.unlocked ? #111315 : #101214;
+                    clip: true;
+                    if !root.unlocked: Image {
+                        width: parent.width - 16px; height: parent.height - 16px;
+                        source: root.art; image-fit: contain; image-rendering: pixelated;
+                    }
+                    if !root.unlocked: Mono { x: 27px; y: parent.height - self.height - 21px; text: "R / 01     ·     LOCAL ACCESS"; }
+                    if root.unlocked: VerticalLayout {
+                        padding-left: 32px; padding-right: 32px; padding-top: 22px; padding-bottom: 24px;
+                        HorizontalLayout {
+                            Label { text: "Hàng đợi"; font-size: 24px; font-weight: 600; horizontal-stretch: 1; }
+                            Mono { text: root.selection; }
+                        }
+                        Rectangle {
+                            vertical-stretch: 1; min-height: 64px;
+                            Image { width: parent.width; height: parent.height; source: root.art; image-fit: contain; image-rendering: pixelated; }
+                        }
+                        HorizontalLayout {
+                            Label { text: root.stage; font-size: 17px; font-weight: 600; horizontal-stretch: 1; wrap: word-wrap; }
+                            Mono { text: root.busy && root.progress == 0 ? "•••" : round(min(1, root.progress) * 100) + "%"; color: #c4f26c; font-size: 21px; }
+                        }
+                        Rectangle { height: 14px; }
+                        meter := Rectangle {
+                            height: 20px;
+                            clip: true;
+                            for cell in round(meter.width / 7px + 0.5) * 3: Rectangle {
+                                x: mod(cell, round(parent.width / 7px + 0.5)) * 7px;
+                                y: floor(cell / round(parent.width / 7px + 0.5)) * 7px;
+                                width: 5px; height: 5px;
+                                background: self.x < parent.width * root.progress ? #c4f26c : #393d3d;
+                            }
+                            if root.busy && root.motion: Image {
+                                property <float> cycles: root.phase / 1.35;
+                                x: (parent.width + 60px) * (cycles - floor(cycles)) - 60px;
+                                width: 60px; height: 20px; source: root.sweep-art; image-fit: fill; image-rendering: pixelated;
+                            }
+                        }
+                        Rectangle { height: 12px; }
+                        Label { text: root.detail; color: #b4b8ba; wrap: word-wrap; min-height: 46px; vertical-alignment: top; }
+                        Rectangle { height: 10px; }
+                        RelayButton {
+                            primary: true; text: root.run-label; enabled: !root.busy && root.selected > 0;
+                            clicked => { root.begin(false); }
+                        }
+                        if root.cancellable: Rectangle { height: 8px; }
+                        if root.cancellable: RelayButton { text: "Dừng sau bước hiện tại"; clicked => { root.cancel(); } }
+                    }
+                }
+                Rectangle {
+                    x: left-pane.width; width: parent.width - left-pane.width; height: parent.height;
+                    lock-card := Rectangle {
+                        visible: !root.unlocked;
+                        width: min(390px, parent.width - 108px); height: parent.height - 40px;
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                height: 69px;
+                                Label { x: -3px; text: root.setup-lock ? "Tạo khóa." : "Mở khóa."; font-size: 52px; font-weight: 600; }
+                            }
+                            Rectangle { height: 9px; }
+                            Label { text: root.setup-lock ? "Đặt mật khẩu riêng cho tài khoản Windows này." : "Nhập mật khẩu để quản lý ứng dụng và tường lửa."; color: #b4b8ba; wrap: word-wrap; }
+                            Rectangle { height: 31px; }
+                            Label { text: "Mật khẩu"; font-weight: 600; }
+                            Rectangle { height: 10px; }
+                            Rectangle {
+                                height: 54px; background: #101214; border-radius: 5px; border-width: 1px;
+                                border-color: password.has-focus ? #c4f26c : #525659;
+                                clip: true;
+                                password := TextInput {
+                                    x: 15px; width: parent.width - 30px; height: parent.height;
+                                    font-size: 21px; color: white; vertical-alignment: center;
+                                    single-line: true; input-type: InputType.password; enabled: !root.busy;
+                                    accessible-role: text-input; accessible-label: "Mật khẩu";
+                                    accessible-action-set-value(value) => { if self.enabled { self.text = value; } }
+                                    accepted => { root.submit(); }
+                                }
+                            }
+                            Rectangle { height: 14px; }
+                            RelayButton { primary: true; height: 53px; text: root.setup-lock ? "Tạo mật khẩu" : "Mở khóa"; enabled: !root.busy; clicked => { root.submit(); } }
+                            Rectangle { height: 10px; }
+                            Label { text: root.login-error; color: #ffac85; min-height: 26px; wrap: word-wrap; vertical-alignment: top; }
+                        }
+                    }
+                    VerticalLayout {
+                        visible: root.unlocked;
+                        padding-left: 32px; padding-right: 32px; padding-top: 22px; padding-bottom: 24px;
+                        HorizontalLayout {
+                            Label { text: "Ứng dụng"; font-size: 32px; font-weight: 600; horizontal-stretch: 1; }
+                            RelayButton { width: self.min-width; text: root.selected == root.apps.length && root.selected > 0 ? "Bỏ chọn" : "Chọn tất cả"; enabled: !root.busy; clicked => { root.pick-all(); } }
+                        }
+                        Rectangle { height: 16px; }
+                        ScrollView {
+                            vertical-stretch: 1;
+                            VerticalLayout {
+                                for app[i] in root.apps: Rectangle {
+                                    height: min(87px, max(68px, (root.height - 360px) / 4));
+                                    property <bool> hot: pick.hovered || folder.hovered;
+                                    property <float> emphasis: hot ? 1 : app.picked ? 0.55 : 0;
+                                    animate emphasis { duration: root.motion ? 220ms : 0ms; }
+                                    changed hot => { if self.hot { root.hover-row = i; } else if root.hover-row == i { root.hover-row = -1; } }
+                                    Image { width: parent.width; height: parent.height; source: app.stipple; image-fit: fill; image-rendering: pixelated; opacity: parent.emphasis; }
+                                    HorizontalLayout {
+                                        padding-left: 1px; padding-right: 1px;
+                                        VerticalLayout {
+                                            alignment: center; horizontal-stretch: 1;
+                                            pick := PixelPick {
+                                                picked: app.picked; name: app.name; motion: root.motion; enabled: !root.busy;
+                                                height: 66px;
+                                                HorizontalLayout {
+                                                    x: 31px; width: parent.width - 39px; spacing: 13px;
+                                                    VerticalLayout {
+                                                        alignment: center;
+                                                        Rectangle {
+                                                            width: 46px; height: 46px; border-radius: 6px; clip: true;
+                                                            Image { width: 46px; height: 46px; source: root.badges[i]; image-fit: fill; image-rendering: pixelated; }
+                                                            Label { text: app.badge; font-size: 21px; font-weight: 700; color: app.tint; horizontal-alignment: center; }
+                                                        }
+                                                    }
+                                                    VerticalLayout {
+                                                        horizontal-stretch: 1; alignment: center;
+                                                        Label { text: app.name; font-size: 17px; font-weight: 600; color: white; }
+                                                        Rectangle { height: 2px; }
+                                                        Mono { text: app.version; font-size: 12px; }
+                                                        Rectangle { height: 3px; }
+                                                        Label { text: app.status; color: app.ready ? #c4f26c : #b4b8ba; font-size: 13px; overflow: elide; }
+                                                    }
+                                                }
+                                                flipped => { root.pick(i); }
+                                            }
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            width: 70px;
+                                            folder := RelayButton { text: "Thư mục"; accessible-label: "Thư mục " + app.name; inset: 9px; height: 31px; font-size: 13px; enabled: !root.busy; clicked => { root.folder(i); } }
+                                        }
+                                    }
+                                    Image { width: parent.width; height: 2px; y: parent.height - 2px; source: root.divider-art; image-fit: fill; image-rendering: pixelated; }
+                                }
+                            }
+                        }
+                        Rectangle { height: 8px; }
+                        Label { text: "Chặn cả kết nối LAN và helper dùng chung. Cập nhật và đồng bộ Adobe có thể bị ảnh hưởng."; color: #b4b8ba; font-size: 14px; wrap: word-wrap; }
+                        Rectangle { height: 12px; }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            RelayButton { text: "Quét lại"; horizontal-stretch: 1; preferred-width: 154px; enabled: !root.busy; clicked => { root.scan(); } }
+                            RelayButton { text: "Bổ sung rule thiếu"; horizontal-stretch: 1; preferred-width: 154px; enabled: !root.busy && root.can-repair; clicked => { root.begin(true); } }
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                visible: root.unlocked && root.panel != 0;
+                background: #111315;
+                TouchArea { }
+                VerticalLayout {
+                    padding-left: 30px; padding-right: 30px;
+                    padding-top: root.panel == 1 ? 22px : 30px;
+                    padding-bottom: root.panel == 1 ? 22px : 30px;
+                    HorizontalLayout {
+                        spacing: 18px;
+                        Label { text: root.panel == 1 ? "Helper" : "Logs"; font-size: root.panel == 1 ? 26px : 24px; font-weight: 600; }
+                        Label { text: root.panel == 1 ? (root.helpers.length > 0 ? root.helpers.length + " helper  ·  Kết quả quét gần nhất" : "Chưa có kết quả quét") : ""; color: #b4b8ba; horizontal-stretch: 1; }
+                        panel-close := RelayButton { width: 72px; text: "Đóng"; clicked => { root.panel = 0; } }
+                    }
+                    Rectangle { height: root.panel == 1 ? 12px : 20px; }
+                    if root.panel == 1: HorizontalLayout {
+                        Mono { text: "TỆP / ĐƯỜNG DẪN"; horizontal-stretch: 1; }
+                        Mono { text: "INBOUND"; width: 152px; }
+                        Mono { text: "OUTBOUND"; width: 152px; }
+                    }
+                    if root.panel == 1: ScrollView {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            for row in root.helpers: VerticalLayout {
+                                if row.group != "": Label { text: row.group; color: #c4f26c; font-size: 17px; font-weight: 600; min-height: 37px; }
+                                HorizontalLayout {
+                                    padding-top: 7px; padding-bottom: 7px;
+                                    VerticalLayout {
+                                        padding-right: 17px; spacing: 3px; horizontal-stretch: 1;
+                                        Label { text: row.name; font-weight: 600; }
+                                        Mono { text: row.path; wrap: word-wrap; }
+                                    }
+                                    Label { text: row.inbound; color: row.inbound == "Đã chặn" ? #c4f26c : #ffac85; width: 152px; wrap: word-wrap; }
+                                    Label { text: row.outbound; color: row.outbound == "Đã chặn" ? #c4f26c : #ffac85; width: 152px; wrap: word-wrap; }
+                                }
+                            }
+                        }
+                    }
+                    if root.panel == 2: ScrollView {
+                        vertical-stretch: 1;
+                        viewport-y: min(0px, self.visible-height - self.viewport-height);
+                        VerticalLayout {
+                            alignment: start;
+                            for line in root.logs: Mono { text: line; color: #d3d7ce; font-size: 14px; wrap: word-wrap; }
+                        }
+                    }
+                }
+            }
+        }
+        Rectangle {
+            y: parent.height - 68px; height: 68px; background: #16191a;
+            Rectangle { height: 1px; y: 0; background: #37393d; }
+            Image { y: 1px; width: parent.width; height: 6px; source: root.footer-art; image-fit: fill; image-rendering: pixelated; }
+            HorizontalLayout {
+                padding-left: 24px; padding-right: 24px; padding-top: 3px; spacing: 10px;
+                Rectangle {
+                    width: 16px;
+                    if root.complete: Tick { fill: #c4f26c; }
+                    if !root.complete: HorizontalLayout {
+                        spacing: 2px; alignment: center;
+                        for i in 3: Rectangle { width: 4px; height: 4px; y: (parent.height - self.height) / 2; background: #c4f26c; }
+                    }
+                }
+                Label { text: root.status; horizontal-stretch: 1; color: #b4b8ba; wrap: word-wrap; font-size: 14px; }
+                if root.unlocked: VerticalLayout { alignment: center; RelayButton { text: "Helper"; width: 104px; clicked => { root.panel = root.panel == 1 ? 0 : 1; root.focus-panel(); } } }
+                if root.unlocked: VerticalLayout { alignment: center; RelayButton { text: "Logs"; width: 92px; clicked => { root.panel = root.panel == 2 ? 0 : 2; root.focus-panel(); } } }
+            }
+        }
+    }
+    Image {
+        y: root.closing ? 0px : 66px;
+        width: root.width; height: root.closing ? root.height : root.height - 134px;
+        source: root.veil; image-fit: fill; image-rendering: pixelated;
+    }
+    if root.closing: TouchArea { }
+}

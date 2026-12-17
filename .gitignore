@@ -1,0 +1,14 @@
+/target/
+/dist/
+/.serena/
+.env*
+*.catalog
+*.lock
+!Cargo.lock
+*.key
+*.pem
+*.pfx
+*.exe
+*.iso
+*.zip
+*.log
