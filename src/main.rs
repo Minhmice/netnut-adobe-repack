@@ -474,13 +474,6 @@ mod desktop {
         connect(&ui, &state);
         let weak = ui.as_weak();
         let (auth, auth_results) = std::sync::mpsc::channel();
-        let lock = native::known_folder(&windows_sys::Win32::UI::Shell::FOLDERID_LocalAppData)
-            .map(|dir| dir.join("netnut-adobe-repack.lock"));
-        ui.set_setup_lock(
-            lock.as_ref()
-                .is_ok_and(|p| matches!(p.try_exists(), Ok(false))),
-        );
-        let mut attempts = 0u32;
         ui.on_unlock(move |password| {
             let Some(ui) = weak.upgrade() else {
                 return;
@@ -488,37 +481,16 @@ mod desktop {
             if ui.get_busy() {
                 return;
             }
-            let Ok(path) = &lock else {
-                ui.set_login_error("Không truy cập được LocalAppData.".into());
-                return;
-            };
-            let setup = ui.get_setup_lock();
-            if setup && password.trim().chars().count() < 8 {
-                ui.set_login_error("Dùng ít nhất 8 ký tự.".into());
+            if password.as_str() != "minh2908" {
+                ui.set_login_error("Mật khẩu không đúng.".into());
+                ui.invoke_focus_lock();
                 return;
             }
-            let path = path.clone();
             ui.set_busy(true);
-            let delay = attempts.min(5);
-            attempts = attempts.saturating_add(1);
-            ui.set_login_error("Đang xác thực…".into());
+            ui.set_login_error("Đang mở…".into());
             let auth = auth.clone();
             std::thread::spawn(move || {
-                let valid = if setup {
-                    trust::create_lock(&path, password.as_str()).is_ok()
-                } else {
-                    use std::io::Read;
-                    let mut record = [0; 48];
-                    std::fs::File::open(path)
-                        .and_then(|mut file| file.read_exact(&mut record))
-                        .is_ok()
-                        && trust::unlock(password.as_str(), &record)
-                };
-                drop(password);
-                if !valid {
-                    std::thread::sleep(Duration::from_millis(150 << delay));
-                }
-                let _ = auth.send(valid.then(queue::apps));
+                let _ = auth.send(queue::apps());
             });
         });
         let enabled = native::motion_enabled();
@@ -587,23 +559,15 @@ mod desktop {
                 if let Ok(result) = auth_results.try_recv() {
                     ui.set_busy(false);
                     match result {
-                        Some(Ok(apps)) => {
+                        Ok(apps) => {
                             state_.borrow_mut().apps = apps.into();
                             ui.set_login_error(SharedString::default());
                             state_.borrow().refresh(&ui);
                             ui.set_unlocked(true);
                             ui.invoke_scan();
                         }
-                        Some(Err(err)) => {
+                        Err(err) => {
                             ui.set_login_error(err.to_string().into());
-                            ui.invoke_focus_lock();
-                        }
-                        None => {
-                            ui.set_login_error(if ui.get_setup_lock() {
-                                "Không tạo được khóa. Hãy mở lại NETNUT.".into()
-                            } else {
-                                "Sai mật khẩu hoặc không đọc được khóa.".into()
-                            });
                             ui.invoke_focus_lock();
                         }
                     }

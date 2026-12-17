@@ -1,11 +1,11 @@
 use crate::Product;
 use base64::{Engine, engine::general_purpose::STANDARD};
-use ring::{pbkdf2, signature};
+use ring::signature;
 use serde::Deserialize;
 #[cfg(windows)]
 use std::os::windows::fs::OpenOptionsExt;
-use std::{collections::HashSet, num::NonZeroU32};
 use std::{
+    collections::HashSet,
     fs::{File, OpenOptions},
     io::{self, Read, Seek},
     path::Path,
@@ -52,46 +52,6 @@ pub fn verified(package: &Package, path: &Path) -> io::Result<File> {
 }
 
 const MODULUS: &str = "4iToBCQ/AU3/RQ/vc5V9bRDPZ80Y3NARoGJeZdMuPx/pU0D+JCvDm62bLkl3e0oE+YAA5soiVo2T3PAGk/whpZ7ObrBNAsxgWiU4Im8VyHTrCen92oYNJOOQyXY7fXjCm+9H3xHnP/bOLdeQwEEXmkCCDRNPXb7fNDhUruMYkV1CL9dwC+jhVR47lrGqcbof0cRAL5WzHM/cNdANvTjaIIKskIgc23o0rRE4K56qISwhYIvMrIXZhsZf/dp9JSOGjF9X2ch8WLtkN8gVLYJQPR1xjr25OK66AMXAfpWAvLlnmEFp0248XhlOCCWeXMbpvyC6lvgDrwcj9s1fDKaatrqTaWMLqEoAWbuInGaexv5pU5zjhL5HEbLgXrZpyGxYAGBaelY6VbCPBomb/hyYVnLyzLeevmQ/Soc/cn3hcdZ4SvDWMMDLFGYmEvVMafKpJVdmD1vhSUtqLfVzGyu8RhWCOgM1Iq29Mm17M06K96BRbYPMMzcNnHdG6KVloRdB";
-
-pub fn unlock(password: &str, record: &[u8; 48]) -> bool {
-    pbkdf2::verify(
-        pbkdf2::PBKDF2_HMAC_SHA256,
-        NonZeroU32::new(600_000).unwrap(),
-        &record[..16],
-        password.as_bytes(),
-        &record[16..],
-    )
-    .is_ok()
-}
-
-pub fn create_lock(path: &Path, password: &str) -> io::Result<()> {
-    use ring::rand::{SecureRandom, SystemRandom};
-    use std::io::Write;
-    let mut record = [0; 48];
-    let (salt, hash) = record.split_at_mut(16);
-    SystemRandom::new()
-        .fill(salt)
-        .map_err(|_| io::Error::other("Không tạo được salt"))?;
-    pbkdf2::derive(
-        pbkdf2::PBKDF2_HMAC_SHA256,
-        NonZeroU32::new(600_000).unwrap(),
-        salt,
-        password.as_bytes(),
-        hash,
-    );
-    File::create_new(path)?.write_all(&record)
-}
-
-#[test]
-fn local_lock_rejects_wrong_password_and_replacement() {
-    let path = std::env::temp_dir().join(format!("netnut-test-{}", std::process::id()));
-    create_lock(&path, "first pass").unwrap();
-    assert!(create_lock(&path, "other pass").is_err());
-    let record = std::fs::read(&path).unwrap().try_into().unwrap();
-    std::fs::remove_file(path).unwrap();
-    assert!(unlock("first pass", &record));
-    assert!(!unlock("other pass", &record));
-}
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase")]

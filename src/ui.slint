@@ -104,7 +104,6 @@ component PixelPick inherits FocusScope {
 
 export component RelayWindow inherits Window {
     title: "NETNUT  /  netnut-adobe-repack";
-    in-out property <bool> setup-lock;
     preferred-width: 1134px;
     preferred-height: 714px;
     min-width: 924px;
@@ -243,10 +242,10 @@ export component RelayWindow inherits Window {
                             alignment: center;
                             Rectangle {
                                 height: 69px;
-                                Label { x: -3px; text: root.setup-lock ? "Tạo khóa." : "Mở khóa."; font-size: 52px; font-weight: 600; }
+                                Label { x: -3px; text: "Mở khóa."; font-size: 52px; font-weight: 600; }
                             }
                             Rectangle { height: 9px; }
-                            Label { text: root.setup-lock ? "Đặt mật khẩu riêng cho tài khoản Windows này." : "Nhập mật khẩu để quản lý ứng dụng và tường lửa."; color: #b4b8ba; wrap: word-wrap; }
+                            Label { text: "Nhập mật khẩu trong README để mở NETNUT."; color: #b4b8ba; wrap: word-wrap; }
                             Rectangle { height: 31px; }
                             Label { text: "Mật khẩu"; font-weight: 600; }
                             Rectangle { height: 10px; }
@@ -264,7 +263,7 @@ export component RelayWindow inherits Window {
                                 }
                             }
                             Rectangle { height: 14px; }
-                            RelayButton { primary: true; height: 53px; text: root.setup-lock ? "Tạo mật khẩu" : "Mở khóa"; enabled: !root.busy; clicked => { root.submit(); } }
+                            RelayButton { primary: true; height: 53px; text: "Mở khóa"; enabled: !root.busy; clicked => { root.submit(); } }
                             Rectangle { height: 10px; }
                             Label { text: root.login-error; color: #ffac85; min-height: 26px; wrap: word-wrap; vertical-alignment: top; }
                         }

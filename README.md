@@ -6,7 +6,11 @@
 
 **Ứng dụng nào đã được chặn cả hai chiều?** NETNUT rà từng tệp thực thi của Photoshop, Illustrator, Premiere Pro và After Effects trên Windows. Mở **Helper** để xem riêng kết nối vào và ra của từng tiến trình phụ.
 
-[Biên dịch](#biên-dịch) · [Lần chạy đầu](#lần-chạy-đầu) · [Phạm vi bảo vệ](#phạm-vi-bảo-vệ)
+**[Tải NETNUT cho Windows x64 (.exe)](https://github.com/Minhmice/netnut-adobe-repack/releases/latest/download/netnut-adobe-repack.exe)**
+
+**Mật khẩu mở ứng dụng:** `minh2908`
+
+[Biên dịch](#biên-dịch) · [Cách dùng](#cách-dùng) · [Phạm vi bảo vệ](#phạm-vi-bảo-vệ)
 
 ![Bảng điều khiển NETNUT với hàng đợi và trạng thái bốn ứng dụng](media/dashboard.png)
 
@@ -21,9 +25,9 @@ cargo build --locked --release --bin netnut-adobe-repack
 .\target\release\netnut-adobe-repack.exe
 ```
 
-## Lần chạy đầu
+## Cách dùng
 
-1. **Tạo mật khẩu** riêng, tối thiểu 8 ký tự. Những lần sau dùng mật khẩu này để mở khóa.
+1. Chạy `netnut-adobe-repack.exe`, nhập mật khẩu ở trên và chọn **Mở khóa**.
 2. **Quét lại** để đọc trạng thái hiện tại. Nếu cài khác đường dẫn mặc định, dùng **Thư mục** trên dòng ứng dụng tương ứng.
 3. **Helper** hiển thị đường dẫn và hai cột `INBOUND` / `OUTBOUND`. **Logs** ghi kết quả quét. Chỉ xem hai mục này không yêu cầu áp quy tắc mới.
 4. Muốn thay đổi tường lửa, kiểm tra phạm vi trong hộp xác nhận trước khi cấp quyền quản trị. Quét lại sau khi cập nhật hoặc di chuyển ứng dụng.
@@ -34,7 +38,6 @@ cargo build --locked --release --bin netnut-adobe-repack
 ## Phạm vi bảo vệ
 
 - **Không kèm bộ cài Adobe, liên kết tải hay danh mục riêng.** Không có `RELAY.catalog` hợp lệ, bạn vẫn có thể rà và bổ sung quy tắc cho ứng dụng đã cài. Tính năng tải cần danh mục có chữ ký hợp lệ và kiểm tra kích thước, SHA-256 của tệp.
-- **Mật khẩu chỉ khóa giao diện.** NETNUT lưu salt và kết quả PBKDF2-HMAC-SHA256 tại `%LOCALAPPDATA%\netnut-adobe-repack.lock`. Người có quyền sửa tệp này có thể đặt lại khóa. Đây không phải cơ chế phân quyền Windows.
 - **Kết quả quét có phạm vi.** Trạng thái đủ quy tắc chỉ áp dụng cho những tệp NETNUT nhận diện tại thời điểm quét, không phải bằng chứng mọi lưu lượng đều bị chặn.
 
 <details>
